@@ -701,3 +701,49 @@ def test_json_log_leaves_the_default_color_out(colored):
     )
     assert entry["event"] == "WATCH_STATUS"
     assert "default_color" not in entry
+
+
+@pytest.mark.parametrize(
+    "scheme, host, port, path",
+    [
+        ("https", "api.telegram.org", 443, "/bot123456:SECRET/sendMessage"),
+        ("https", "hooks.slack.com", 443, "/services/T0/B0/SECRET"),
+        ("https", "maker.ifttt.com", 443, "/trigger/x/with/key/SECRET?message=hi"),
+        ("https", "ntfy.sh", 443, "/SECRET"),
+        ("http", "[::1]", 8080, "/SECRET"),
+        # Not a subdomain of twitch.tv.
+        ("https", "nottwitch.tv", 443, "/SECRET"),
+    ],
+)
+def test_sensitive_url_filter_redacts_other_services_request_paths(
+    scheme, host, port, path
+):
+    message = _filtered_message(
+        '%s://%s:%s "%s %s %s" %s %s',
+        scheme,
+        host,
+        port,
+        "POST",
+        path,
+        "HTTP/1.1",
+        200,
+        None,
+    )
+
+    assert "SECRET" not in message
+    assert message == f'{scheme}://{host}:{port} "POST /<redacted> HTTP/1.1" 200 None'
+
+
+def test_sensitive_url_filter_keeps_twitch_request_paths():
+    line = 'https://gql.twitch.tv:443 "POST /gql HTTP/1.1" 200 None'
+
+    assert _filtered_message(line) == line
+
+
+def test_sensitive_url_filter_redacts_telegram_token_outside_request_lines():
+    message = _filtered_message(
+        "Max retries exceeded with url: /bot123456:SECRET/sendMessage"
+    )
+
+    assert "SECRET" not in message
+    assert message.endswith("/bot123456:<redacted>/sendMessage")

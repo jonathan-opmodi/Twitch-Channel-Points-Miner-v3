@@ -353,17 +353,50 @@ class CategoryConsoleFilter(logging.Filter):
         )
 
 
+# Hosts whose request paths stay readable in urllib3's DEBUG lines (and their
+# subdomains). PATTERNS below still redact the credentials these URLs carry.
+_READABLE_REQUEST_HOSTS = (
+    "twitch.tv",
+    "ttvnw.net",
+    "twitchcdn.net",
+    "jtvnw.net",
+    "github.com",
+    "githubusercontent.com",
+    "discord.com",
+    "discordapp.com",
+)
+
+
+def _redact_request_path(match):
+    host = match["host"].lower()
+    if any(
+        host == known or host.endswith(f".{known}") for known in _READABLE_REQUEST_HOSTS
+    ):
+        return match[0]
+    return f"{match['before']}/<redacted>{match['after']}"
+
+
 class SensitiveUrlFilter(logging.Filter):
-    """Redact signed Twitch playback credentials and webhook tokens from every
-    log record.
+    """Redact signed Twitch playback credentials and notifier secrets from
+    every log record.
 
     Third-party loggers such as urllib3 log each request line at DEBUG, which
     for stream segment polling includes the usher playlist's ``sig`` and
     ``token`` query values and the signed media playlist and segment paths,
     and for a Discord notification the webhook's token in its path
-    (``/api/webhooks/<id>/<token>``). Tracebacks and stack info are redacted
-    too, since request exceptions usually quote the full URL.
+    (``/api/webhooks/<id>/<token>``). Other notifiers keep their secret
+    elsewhere in the URL (Telegram's bot token, a Slack or IFTTT webhook, any
+    service Apprise supports, a private ntfy topic), so the path of a request
+    to a host outside ``_READABLE_REQUEST_HOSTS`` is redacted whole.
+    Tracebacks and stack info are redacted too, since request exceptions
+    usually quote the full URL.
     """
+
+    # urllib3.connectionpool: https://host:443 "POST /path HTTP/1.1" 200 None
+    REQUEST_LINE = re.compile(
+        r"(?P<before>https?://(?P<host>\[[^\]\s]+\]|[^\s/:\"]+):\d+ \"[A-Z]+ )"
+        r"\S+(?P<after> HTTP/)"
+    )
 
     PATTERNS = (
         (re.compile(r"([?&](?:sig|token)=)[^&\s\"']+"), r"\1<redacted>"),
@@ -372,13 +405,16 @@ class SensitiveUrlFilter(logging.Filter):
             re.compile(r"(/webhooks/[^/\s\"'?#]+/)[^/\s\"'?#&]+"),
             r"\1<redacted>",
         ),
+        (re.compile(r"(/bot\d+(?::|%3[Aa]))[^/\s\"'?#&]+"), r"\1<redacted>"),
     )
 
     @classmethod
     def redact(cls, text):
-        if not text or (
-            "=" not in text and "/v1/" not in text and "/webhooks/" not in text
-        ):
+        if not text:
+            return text
+        if " HTTP/" in text:
+            text = cls.REQUEST_LINE.sub(_redact_request_path, text)
+        if not any(hint in text for hint in ("=", "/v1/", "/webhooks/", "/bot")):
             return text
         for pattern, replacement in cls.PATTERNS:
             text = pattern.sub(replacement, text)

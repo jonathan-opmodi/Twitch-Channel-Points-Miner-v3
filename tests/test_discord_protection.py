@@ -1005,11 +1005,12 @@ def test_urllib3_request_line_does_not_log_the_webhook_token(monkeypatch):
     request_lines = [
         record.getMessage()
         for record in records
-        if record.name.startswith("urllib3") and "/api/webhooks/" in record.getMessage()
+        if record.name.startswith("urllib3") and '"POST ' in record.getMessage()
     ]
     # The request line was logged (so the check below means something).
     assert request_lines
-    assert all("/api/webhooks/123456789/<redacted>" in line for line in request_lines)
+    # Loopback isn't a known host, so its whole path is redacted.
+    assert all('"POST /<redacted> HTTP/' in line for line in request_lines)
     for record in records:
         assert WEBHOOK_TOKEN not in record.getMessage()
 
