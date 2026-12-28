@@ -1,7 +1,9 @@
 import errno
+import hashlib
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -110,6 +112,16 @@ MAX_DASHBOARD_PREF_VALUE_LENGTH = 256
 # never waits for a streamer's analytics write.
 DASHBOARD_PREFS_LOCK = Lock()
 
+# Largest request body the server accepts. It is read before authentication, and
+# waitress would otherwise buffer up to 1 GiB of it on disk. The dashboard's own
+# requests are a few KiB.
+MAX_REQUEST_BODY_BYTES = 1024 * 1024
+
+# Different wrong logins one address may try per window before it has to wait.
+MAX_FAILED_LOGINS = 10
+FAILED_LOGIN_WINDOW_SECONDS = 300
+MAX_TRACKED_LOGIN_ADDRESSES = 1024
+
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _ADDRESS_IN_USE_ERRNOS = frozenset(
     code
@@ -171,6 +183,78 @@ class TTLResponseCache:
     def clear(self):
         with self._mutex:
             self._entries.clear()
+
+
+class LoginThrottle:
+    """Limits how many different wrong logins an address can try.
+
+    Repeats of one wrong login count once: a dashboard tab left open after a
+    password change keeps polling with the old one, and must not lock its
+    user out. Guessing a password takes a different login each time.
+
+    Behind a reverse proxy every client shares the proxy's address, since
+    X-Forwarded-For can be forged when the port is also reachable directly.
+    """
+
+    def __init__(self):
+        self._key = secrets.token_bytes(32)
+        # address -> {digest of the wrong login: when it was first tried}
+        self._failures: dict[str, dict[bytes, float]] = {}
+        self._mutex = Lock()
+
+    @staticmethod
+    def _address(address):
+        try:
+            parsed = ipaddress.ip_address(address or "")
+        except ValueError:
+            return str(address)
+        if parsed.version == 6:
+            if parsed.ipv4_mapped is not None:
+                return str(parsed.ipv4_mapped)
+            # One client usually controls a whole /64.
+            return str(ipaddress.ip_network((parsed, 64), strict=False))
+        return str(parsed)
+
+    def _current(self, address, now):
+        """The address's failures still in the window. The caller holds the
+        mutex."""
+        failures = {
+            digest: tried_at
+            for digest, tried_at in self._failures.get(address, {}).items()
+            if now - tried_at < FAILED_LOGIN_WINDOW_SECONDS
+        }
+        if failures:
+            self._failures[address] = failures
+        else:
+            self._failures.pop(address, None)
+        return failures
+
+    def retry_after(self, address):
+        """Seconds until the address may try again; 0 when it may now."""
+        now = time.monotonic()
+        with self._mutex:
+            failures = self._current(self._address(address), now)
+            if len(failures) < MAX_FAILED_LOGINS:
+                return 0
+            oldest = min(failures.values())
+            return max(1, math.ceil(oldest + FAILED_LOGIN_WINDOW_SECONDS - now))
+
+    def failed(self, address, username, password):
+        digest = hashlib.blake2b(
+            json.dumps([username, password]).encode("utf-8"),
+            key=self._key,
+            digest_size=16,
+        ).digest()
+        address = self._address(address)
+        now = time.monotonic()
+        with self._mutex:
+            failures = self._current(address, now)
+            failures.setdefault(digest, now)
+            # Re-added last, so the address that failed longest ago is dropped.
+            self._failures.pop(address, None)
+            self._failures[address] = failures
+            while len(self._failures) > MAX_TRACKED_LOGIN_ADDRESSES:
+                self._failures.pop(next(iter(self._failures)))
 
 
 def _secret_matches(supplied, expected):
@@ -501,7 +585,28 @@ def filter_datas(start_date, end_date, datas):
     return datas
 
 
+def _invalid_date_argument():
+    """The 400 for a startDate or endDate filter_datas can't use, else None."""
+    for name in ("startDate", "endDate"):
+        value = request.args.get(name)
+        if value is None:
+            continue
+        try:
+            datetime.strptime(value, "%Y-%m-%d").timestamp()
+        except (ValueError, OverflowError, OSError):
+            return Response(
+                json.dumps({"error": f"'{name}' must be a date (YYYY-MM-DD)."}),
+                status=400,
+                mimetype="application/json",
+            )
+    return None
+
+
 def read_json(streamer, return_response=True):
+    if return_response:
+        invalid = _invalid_date_argument()
+        if invalid is not None:
+            return invalid
     start_date = request.args.get("startDate", type=str)
     end_date = request.args.get("endDate", type=str)
 
@@ -577,6 +682,9 @@ def get_streamer_summary(streamer):
 
 
 def json_all():
+    invalid = _invalid_date_argument()
+    if invalid is not None:
+        return invalid
     cached = response_cache.get("json_all")
     if cached is not None:
         return Response(cached, status=200, mimetype="application/json")
@@ -765,10 +873,16 @@ def dashboard_prefs():
     ALLOWED_DASHBOARD_PREF_KEYS). `value: null` removes the key, matching
     localStorage.removeItem's contract.
     """
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
     key = payload.get("key")
     value = payload.get("value", "__missing__")
-    if key not in ALLOWED_DASHBOARD_PREF_KEYS or value == "__missing__":
+    if (
+        not isinstance(key, str)
+        or key not in ALLOWED_DASHBOARD_PREF_KEYS
+        or value == "__missing__"
+    ):
         return Response(
             json.dumps({"error": "Unknown preference."}),
             status=400,
@@ -1180,7 +1294,11 @@ class AnalyticsServer(Thread):
         self.refresh = refresh
         self.days_ago = days_ago
         self.username = username
-        self.password = password
+        # A blank password protects nothing: anyone, a DNS-rebinding page
+        # included, can send it. Treating it as none keeps the Host check on
+        # and the Config tab closed.
+        self.password = password or None
+        self.login_throttle = LoginThrottle()
         self.logs_file = logs_file
         self.trust_proxy_auth = trust_proxy_auth
         if isinstance(allowed_hosts, str):
@@ -1383,6 +1501,16 @@ class AnalyticsServer(Thread):
                     g.tcpm_set_shell_bypass_cookie = True
                     return None
             authorization = request.authorization
+            if authorization is not None:
+                # Before the login is checked, so a right guess made while
+                # waiting looks the same as a wrong one.
+                retry_after = self.login_throttle.retry_after(request.remote_addr)
+                if retry_after:
+                    return Response(
+                        "Too many failed logins. Try again later.",
+                        status=429,
+                        headers={"Retry-After": str(retry_after)},
+                    )
             valid_username = authorization is not None and _secret_matches(
                 authorization.username or "", self.username or ""
             )
@@ -1391,6 +1519,12 @@ class AnalyticsServer(Thread):
             )
             if valid_username and valid_password:
                 return None
+            if authorization is not None:
+                self.login_throttle.failed(
+                    request.remote_addr,
+                    authorization.username or "",
+                    authorization.password or "",
+                )
             return Response(
                 "Authentication required.",
                 status=401,
@@ -1411,6 +1545,26 @@ class AnalyticsServer(Thread):
         @self.app.after_request
         def add_miner_instance_header(response):
             response.headers[MINER_INSTANCE_HEADER] = self.instance_id
+            return response
+
+        @self.app.after_request
+        def add_security_headers(response):
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            # The Windows shell's page URL carries its token.
+            response.headers["Referrer-Policy"] = "same-origin"
+            # Browsers send cached Basic credentials for a framed page too, so
+            # another site could overlay the dashboard and steer clicks onto
+            # it. The Windows shell frames it from another origin; its token
+            # is in the frame's URL.
+            shell_token = request.args.get("shell_token")
+            framed_by_shell = bool(
+                self.shell_bypass_token
+                and shell_token
+                and _secret_matches(shell_token, self.shell_bypass_token)
+            )
+            if not framed_by_shell:
+                response.headers["X-Frame-Options"] = "SAMEORIGIN"
+                response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
             return response
 
         def request_miner_restart():
@@ -1521,6 +1675,7 @@ class AnalyticsServer(Thread):
                 port=self.port,
                 threads=8,
                 ident=None,
+                max_request_body_size=MAX_REQUEST_BODY_BYTES,
             )
         except OSError as error:
             if (
