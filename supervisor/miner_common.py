@@ -104,7 +104,12 @@ def read_json(path: Path):
 
 def write_json(path: Path, data) -> None:
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Private from the start: the alert config holds service credentials. The
+    # mode only applies to a new file, so drop one left by a crash.
+    tmp.unlink(missing_ok=True)
+    descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, indent=2))
     os.replace(tmp, path)
 
 
