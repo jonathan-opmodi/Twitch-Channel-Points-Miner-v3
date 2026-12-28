@@ -27,7 +27,7 @@ Read the root [AGENTS.md](../AGENTS.md) first. Its release sections explain how 
 
 ## Supply chain and secrets
 
-- Actions are referenced by a major-version tag (`actions/checkout@v7`), and Dependabot updates them. Follow that for new ones.
+- Actions are pinned to a full commit SHA, with the release it belongs to in a comment (`uses: actions/checkout@<40-character SHA> # v7.0.1`): a tag can be moved to other code, a commit can't. Dependabot updates the SHA and the comment together. Pin new ones the same way; `git ls-remote --tags https://github.com/OWNER/REPO 'vX.Y.Z*'` prints the SHA (for an annotated tag, the one on the `^{}` line). `tests/test_workflow_pins.py` fails on anything else. Actions in this repository (`./...`) need no pin.
 - Give each job the narrowest `permissions:` it needs. Set `persist-credentials: false` on a new checkout that doesn't push.
 - Pass untrusted values (tags, PR titles, inputs) to scripts through `env:`, never by expanding `${{ }}` inside `run:`.
 - Never print tokens or write them to files that get uploaded.
