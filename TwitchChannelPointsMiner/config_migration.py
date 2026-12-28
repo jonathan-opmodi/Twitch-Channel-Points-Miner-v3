@@ -2476,11 +2476,19 @@ def convert_runner(runner_path, config_path):
         try:
             runner.rename(backup)
         except OSError as error:
-            # A run.py bind-mounted as a single file (EBUSY) or from a
-            # read-only mount (EROFS) can't be renamed. The converted config
-            # is complete and takes precedence on every later start, so keep
-            # it and leave the original where it is.
-            if error.errno not in (errno.EBUSY, errno.EROFS, errno.EXDEV):
+            # A run.py bind-mounted as a single file (EBUSY), from a read-only
+            # mount (EROFS) or in a folder this user can't write to (EACCES;
+            # the Docker image's, which doesn't run as root) can't be renamed.
+            # The converted config is complete and takes precedence on every
+            # later start, so keep it and leave the original where it is.
+            read_only_folder = error.errno == errno.EACCES and not os.access(
+                runner.parent, os.W_OK
+            )
+            if not read_only_folder and error.errno not in (
+                errno.EBUSY,
+                errno.EROFS,
+                errno.EXDEV,
+            ):
                 raise
     except Exception:
         marker.unlink(missing_ok=True)

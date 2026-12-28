@@ -2099,3 +2099,78 @@ def test_requested_restart_saves_finished_drops_after_the_claims_stop(
 
     # Last before exec: the campaign sync and quest claim threads still run.
     assert calls == ["claims", ("stop", 120), "journal", "save", "restart"]
+
+
+@pytest.fixture
+def image_folders(tmp_path, monkeypatch):
+    """The image's working directory, with everything accessible."""
+    for name in ("analytics", "cookies", "logs", "config"):
+        (tmp_path / name).mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner, "DEFAULT_CONFIG_DIR", Path.cwd() / "config")
+    denied = set()
+    # Patched rather than chmod: the tests may run as root.
+    monkeypatch.setattr(
+        runner.os, "access", lambda path, _mode: Path(path).name not in denied
+    )
+    return Path.cwd(), denied
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the image is Linux")
+@pytest.mark.parametrize("folder", ["config", "cookies", "logs", "analytics"])
+def test_container_user_without_access_to_a_mount_is_told_the_fix(
+    image_folders, monkeypatch, folder, capsys
+):
+    root, denied = image_folders
+    denied.add(folder)
+    if folder != "config":
+        (root / "config" / "config.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(runner, "_load_config", lambda _path: SimpleNamespace())
+    monkeypatch.setattr(runner, "run_config", lambda *_args: pytest.fail("mined"))
+
+    assert runner.cli(["--config-dir", str(root / "config")]) == 1
+
+    error = capsys.readouterr().err
+    assert str(root / folder) in error
+    assert f"chown -R {os.getuid()}:{os.getgid()}" in error
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the image is Linux")
+def test_seeding_the_config_only_needs_the_config_folder(
+    image_folders, monkeypatch, tmp_path
+):
+    root, denied = image_folders
+    denied.update(("analytics", "cookies", "logs"))
+    template = tmp_path / "template.py"
+    template.write_text("", encoding="utf-8")
+    monkeypatch.setattr(runner, "DEFAULT_CONFIG_TEMPLATE", template)
+
+    assert runner.cli(["--config-dir", str(root / "config")]) == 0
+    assert (root / "config" / "config.py").is_file()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the image is Linux")
+def test_unreadable_config_file_is_reported_but_a_read_only_folder_is_not(
+    image_folders, monkeypatch
+):
+    root, denied = image_folders
+    (root / "config" / "config.py").write_text("", encoding="utf-8")
+    real_access = runner.os.access
+    monkeypatch.setattr(
+        runner.os,
+        "access",
+        lambda path, mode: mode != os.W_OK and real_access(path, mode),
+    )
+    runner._require_config_access(root / "config")
+
+    denied.add("config.py")
+    with pytest.raises(RuntimeError, match="config.py"):
+        runner._require_config_access(root / "config")
+
+
+def test_mount_check_only_applies_inside_the_image(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner.os, "access", lambda *_args: False)
+
+    runner._require_config_access(tmp_path / "config")
+    runner._require_data_access()

@@ -57,7 +57,7 @@ entry it can't read as a host name.
 ```yaml
 services:
   twitch-miner:
-    # ...
+    # image, user and volumes as in docker.md
     networks:
       - proxy
     # Do not add a ports: mapping for 54455.

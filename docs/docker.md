@@ -32,6 +32,9 @@ Persist these directories on the host:
 - `logs`: miner log files
 - `config`: the user-owned configuration
 
+Create them before the first start (`mkdir -p analytics cookies logs config`);
+see [User and file permissions](#user-and-file-permissions).
+
 **Example using docker-compose:**
 
 ```yml
@@ -40,6 +43,7 @@ version: "3.9"
 services:
   miner:
     image: zacharmstrong/twitch-channel-points-miner
+    user: "1000:1000"
     restart: unless-stopped
     stop_grace_period: 60s
     stdin_open: true
@@ -59,6 +63,7 @@ services:
 **Example with docker run:**
 ```sh
 docker run \
+    --user "$(id -u):$(id -g)" \
     --restart unless-stopped \
     --stop-timeout 60 \
     -e TZ=America/Denver \
@@ -91,6 +96,56 @@ to the redirect URL instead (for example `- TWITCH_ANDROID_LOGIN=https://www.twi
 under `environment:`, or `-e TWITCH_ANDROID_LOGIN=...` with `docker run`). It is
 only read when `cookies/<username>-android.pkl` doesn't exist yet. See
 [Android login](settings.md#android-login).
+
+## Build the image from a checkout
+
+The examples above pull the published `zacharmstrong/twitch-channel-points-miner`
+image. It doesn't contain changes that exist only in a fork or in your checkout,
+and a published image older than the change described in
+[User and file permissions](#user-and-file-permissions) still runs as root
+unless you set `user:` or `--user`. To run your checkout's code, build the image
+from it:
+
+```sh
+docker build --pull --tag twitch-channel-points-miner:local .
+```
+
+Then use `twitch-channel-points-miner:local` as the image name in the examples.
+Build it again after you update the checkout. [BUILD.md](../BUILD.md#docker-images)
+covers publishing an image.
+
+## User and file permissions
+
+The miner doesn't run as root. The image uses user and group `1000`, and the
+code inside it belongs to root, so the miner can only write to `analytics`,
+`cookies`, `logs` and `config`.
+
+The user the container runs as needs read and write access to the directories
+you mount there:
+
+- **Create them yourself before the first start.** Docker creates a missing host
+  directory as root, which the miner can't write to.
+- **Run the container as their owner.** Set `user:` in Compose, or `--user`
+  with `docker run`, to the output of `id -u` and `id -g` on the host. Then you
+  can also edit `config/config.py`, which only its owner can read. When both
+  print `1000`, the image's default already matches.
+- **If your host user is root,** don't pass `--user "$(id -u):$(id -g)"`: that
+  runs the miner as root. Leave it out and give the directories to the image's
+  user instead: `chown -R 1000:1000 analytics cookies logs config`.
+- **Docker Desktop** on Windows and macOS normally handles the ownership of
+  mounted host directories itself, so `user:` and `--user` can be left out.
+- **Named volumes** need nothing: a new one takes the image's ownership.
+
+When you run the container as a user other than `1000`, mount all four
+directories, because that user can't write to the ones inside the image.
+
+If a mounted directory isn't accessible, the container stops at startup with an
+error that names it. To fix it, or to move an installation whose container ran
+as root, stop the container and run this on the host, with your own IDs:
+
+```sh
+sudo chown -R 1000:1000 analytics cookies logs config
+```
 
 ## Nightly image
 
@@ -161,7 +216,13 @@ For multiple accounts, give each container separate config, cookie, log, and
 analytics directories, and use a different host port for each analytics server:
 
 ```sh
+mkdir -p user1/analytics user1/cookies user1/logs user1/config
+mkdir -p user2/analytics user2/cookies user2/logs user2/config
+```
+
+```sh
 docker run --name user1 -it \
+    --user "$(id -u):$(id -g)" \
     -v $(pwd)/user1/config:/usr/src/app/config \
     -v $(pwd)/user1/cookies:/usr/src/app/cookies \
     -v $(pwd)/user1/logs:/usr/src/app/logs \
@@ -172,6 +233,7 @@ docker run --name user1 -it \
 
 ```sh
 docker run --name user2 -it \
+    --user "$(id -u):$(id -g)" \
     -v $(pwd)/user2/config:/usr/src/app/config \
     -v $(pwd)/user2/cookies:/usr/src/app/cookies \
     -v $(pwd)/user2/logs:/usr/src/app/logs \

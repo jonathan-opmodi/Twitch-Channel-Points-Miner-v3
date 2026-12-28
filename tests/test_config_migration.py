@@ -2892,6 +2892,28 @@ def test_convert_runner_keeps_config_when_the_runner_cannot_be_renamed(
     assert not (tmp_path / "run.py.bak").exists()
 
 
+def test_convert_runner_keeps_config_when_the_runner_folder_is_not_writable(
+    tmp_path, monkeypatch
+):
+    # The Docker image: its user can't write to the folder run.py is mounted in.
+    runner = tmp_path / "run.py"
+    runner.write_text(RUNNER, encoding="utf-8")
+    config = tmp_path / "config" / "config.py"
+
+    def reject_rename(self, target):
+        raise OSError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(Path, "rename", reject_rename)
+    monkeypatch.setattr(
+        "TwitchChannelPointsMiner.config_migration.os.access",
+        lambda path, _mode: Path(path) != tmp_path,
+    )
+
+    assert convert_runner(runner, config) == config
+    assert config.is_file()
+    assert runner.is_file()
+
+
 def test_convert_runner_still_fails_on_other_rename_errors(tmp_path, monkeypatch):
     runner = tmp_path / "run.py"
     runner.write_text(RUNNER, encoding="utf-8")

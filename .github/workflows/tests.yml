@@ -367,3 +367,15 @@ jobs:
         run: |
           docker run --rm --entrypoint python "${IMAGE}" -c \
             "import ssl; print(ssl.OPENSSL_VERSION); import TwitchChannelPointsMiner, TwitchChannelPointsMiner.runner, apprise; print('Imports OK')"
+
+      # The image must not run as root, and its user must be able to seed the
+      # configuration, both in the image and in a host directory it owns.
+      - name: Check the container user
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm --entrypoint id "${IMAGE}" -u)" = 1000
+          docker run --rm "${IMAGE}"
+          mkdir "${RUNNER_TEMP}/config"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "${RUNNER_TEMP}/config:/usr/src/app/config" "${IMAGE}"
+          test -s "${RUNNER_TEMP}/config/config.py"
