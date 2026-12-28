@@ -11,7 +11,11 @@ the old calls into the four current configuration values.
 ### Automatic Docker migration
 
 1. Back up the existing `run.py` and container configuration.
-2. Create an empty, persistent host directory named `config`.
+2. Create an empty, persistent host directory named `config`. The image doesn't
+   run as root, so its user needs access to `config`, to the existing
+   `analytics`, `cookies` and `logs` directories, which an older image wrote as
+   root, and to `run.py`. See
+   [User and file permissions](docker.md#user-and-file-permissions).
 3. During the first upgraded start, mount both the directory and the old runner:
 
    ```yaml
@@ -123,6 +127,7 @@ does not launch mining. Conversion still refuses to replace an existing config.
 
 ```sh
 docker run --rm \
+    --user "$(id -u):$(id -g)" \
     -v $(pwd)/config:/usr/src/app/config \
     -v $(pwd)/run.py:/usr/src/app/run.py \
     zacharmstrong/twitch-channel-points-miner --convert-only
@@ -157,7 +162,9 @@ To reuse an old cookie:
 
 For Docker, the host directory must be mounted at `/usr/src/app/cookies` as shown
 in [Docker](docker.md#docker). The same per-account filename rule applies inside the
-mounted directory. Use a separate cookie and config directory for each account.
+mounted directory, and the container's user needs access to the file; see
+[User and file permissions](docker.md#user-and-file-permissions). Use a separate
+cookie and config directory for each account.
 
 If the saved account ID is missing, empty or unreadable, the miner looks it
 up at startup and saves it for the next run. If the lookup fails because

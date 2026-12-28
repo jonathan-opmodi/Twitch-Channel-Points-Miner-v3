@@ -80,6 +80,11 @@ The optional file holds packages imported only when their feature is
 configured, currently Apprise. Docker users cannot add packages that survive
 recreating the container, so the image includes them.
 
+The image runs as user and group `1000`, not root, and only its data directories
+are writable; see [User and file permissions](docs/docker.md#user-and-file-permissions).
+`.dockerignore` lists the only files that are sent to the builder. When the
+`Dockerfile` copies something new, add it there too.
+
 ### Prerequisites
 
 - Docker Engine or Docker Desktop
@@ -131,6 +136,12 @@ docker build --pull \
     --tag "${LEGACY_IMAGE}:${VERSION}" \
     --tag "${LEGACY_IMAGE}:latest" \
     .
+```
+
+Confirm that the image doesn't run as root. This prints `1000`:
+
+```sh
+docker run --rm --entrypoint id "${IMAGE}:${VERSION}" -u
 ```
 
 Confirm that all local tags exist:

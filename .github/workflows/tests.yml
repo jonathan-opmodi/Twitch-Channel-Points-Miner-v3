@@ -79,10 +79,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
 
@@ -117,10 +119,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
@@ -150,11 +154,13 @@ jobs:
 
       - name: Checkout source
         if: needs.changes.outputs.code != 'false'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         if: needs.changes.outputs.code != 'false'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -180,12 +186,12 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
           cache: pip
@@ -219,16 +225,17 @@ jobs:
       # PR's actual head commit instead (falls back to github.sha for
       # non-PR triggers, e.g. push to master or workflow_dispatch).
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       # The source above is the PR's head, which may predate the build
       # action or carry an older copy of it. Take the action from the commit
       # this workflow file came from (the merge commit, for a PR), so the
       # two always match.
       - name: Checkout build action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: automation
           # Without cone mode, only this directory is checked out; cone mode
@@ -244,7 +251,7 @@ jobs:
           pip-cache: "true"
 
       - name: Upload built executable
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-exe-${{ matrix.flavor }}
           path: dist/TwitchChannelPointsMiner*.exe
@@ -269,16 +276,18 @@ jobs:
           exit 1
 
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download standard executable
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-exe-standard
           path: dist
 
       - name: Download portable executable
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-exe-portable
           path: dist
@@ -302,7 +311,7 @@ jobs:
           }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-installer-${{ github.event.pull_request.number || github.run_number }}
           path: |
@@ -333,16 +342,16 @@ jobs:
       IMAGE: twitch-channel-points-miner:pr-${{ github.event.pull_request.number }}
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # load: true puts the image in the runner's Docker for the smoke test.
       - name: Build Docker image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: false
@@ -358,3 +367,15 @@ jobs:
         run: |
           docker run --rm --entrypoint python "${IMAGE}" -c \
             "import ssl; print(ssl.OPENSSL_VERSION); import TwitchChannelPointsMiner, TwitchChannelPointsMiner.runner, apprise; print('Imports OK')"
+
+      # The image must not run as root, and its user must be able to seed the
+      # configuration, both in the image and in a host directory it owns.
+      - name: Check the container user
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm --entrypoint id "${IMAGE}" -u)" = 1000
+          docker run --rm "${IMAGE}"
+          mkdir "${RUNNER_TEMP}/config"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "${RUNNER_TEMP}/config:/usr/src/app/config" "${IMAGE}"
+          test -s "${RUNNER_TEMP}/config/config.py"

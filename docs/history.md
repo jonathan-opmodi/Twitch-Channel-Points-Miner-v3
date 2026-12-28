@@ -222,7 +222,9 @@ Docker users should keep the existing `analytics` volume. With the documented
 Compose setup, `./analytics` is mounted at `/usr/src/app/analytics`, so the
 journal and database live in `/usr/src/app/analytics/<username>/`. They are
 deleted with the volume; use a persistent bind mount or named volume if you
-want to keep History across container replacement.
+want to keep History across container replacement. The container doesn't run as
+root, so its user needs write access to that directory; see
+[User and file permissions](docker.md#user-and-file-permissions).
 
 ### Network shares
 

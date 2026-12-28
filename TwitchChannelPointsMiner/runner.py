@@ -1023,6 +1023,55 @@ def _create_default_config(config_path, template=None):
         pass
 
 
+def _in_image():
+    return os.name == "posix" and Path.cwd() == DEFAULT_CONFIG_DIR.parent
+
+
+def _stop_if_denied(denied):
+    """Stop with the fix when the container's user can't use a mounted path.
+
+    The image doesn't run as root, and Docker creates a missing host directory
+    of a bind mount as root. Without this the miner fails later, on its first
+    write, with a bare permission error."""
+    if not denied:
+        return
+    user = f"{os.getuid()}:{os.getgid()}"
+    raise RuntimeError(
+        f"The container runs as user {user}, which has no access to "
+        f"{', '.join(map(str, denied))}. On the host, give that user the mounted "
+        f"directories (sudo chown -R {user} analytics cookies logs config) or "
+        "run the container as their owner (--user, or user: in Compose). See "
+        "docs/docker.md#user-and-file-permissions."
+    )
+
+
+def _require_config_access(config_dir):
+    if not _in_image():
+        return
+    config_path = config_dir / "config.py"
+    if not os.access(config_dir, os.X_OK):
+        _stop_if_denied([config_dir])
+    if config_path.exists():
+        # Its folder may be mounted read-only on purpose.
+        usable = os.access(config_path, os.R_OK)
+        _stop_if_denied([] if usable else [config_path])
+    elif not os.access(config_dir, os.W_OK):
+        _stop_if_denied([config_dir])
+
+
+def _require_data_access():
+    if not _in_image():
+        return
+    folders = [Path.cwd() / name for name in ("analytics", "cookies", "logs")]
+    _stop_if_denied(
+        [
+            folder
+            for folder in folders
+            if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK)
+        ]
+    )
+
+
 def main(argv=None, on_miner_ready=None):
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -1052,6 +1101,8 @@ def main(argv=None, on_miner_ready=None):
             "(in Docker, mount a persistent directory at /usr/src/app/config) "
             "and start again."
         )
+
+    _require_config_access(args.config_dir)
 
     if not config_path.is_file():
         if not args.legacy_runner.is_file():
@@ -1151,6 +1202,7 @@ def main(argv=None, on_miner_ready=None):
         )
     if args.convert_only:
         return 0
+    _require_data_access()
     run_config(config or _load_config(config_path), config_path, on_miner_ready)
     return 0
 

@@ -92,14 +92,27 @@ Choose either Docker Compose or the plain Docker CLI. Both examples persist the
 configuration, authentication cookies, logs, and analytics in the current
 directory.
 
+The examples use the published image. If you run a fork or your own changes,
+[build the image from your checkout](docs/docker.md#build-the-image-from-a-checkout)
+and use that image name instead.
+
 ##### Docker Compose
 
-Create an empty working directory containing this `compose.yml`:
+Create an empty working directory with the four data directories in it. The
+miner doesn't run as root, and Docker would create missing ones as root:
+
+```sh
+mkdir -p analytics cookies logs config
+```
+
+Add this `compose.yml`, and set `user` to your own IDs if `id -u` and `id -g`
+don't both print `1000`:
 
 ```yaml
 services:
   miner:
     image: zacharmstrong/twitch-channel-points-miner:latest
+    user: "1000:1000"
     restart: "no"
     stop_grace_period: 60s
     stdin_open: true
@@ -130,6 +143,7 @@ the configuration:
 ```sh
 mkdir -p analytics cookies logs config
 docker run --rm -it \
+    --user "$(id -u):$(id -g)" \
     -e TERM=xterm-256color \
     -e TZ=America/Denver \
     -v "$(pwd)/analytics:/usr/src/app/analytics" \
@@ -147,6 +161,7 @@ interactive terminal:
 
 ```sh
 docker run --name twitch-miner -it \
+    --user "$(id -u):$(id -g)" \
     --restart unless-stopped \
     --stop-timeout 60 \
     -e TERM=xterm-256color \
@@ -161,11 +176,15 @@ docker run --name twitch-miner -it \
 
 After the initial login, manage the existing container with
 `docker stop twitch-miner` and `docker start twitch-miner`; do not run the
-creation command again. On Windows, replace each `$(pwd)` expression with an
-absolute host path, such as `C:\TwitchMiner\config`.
+creation command again. On Windows, leave out the `--user` line and replace each
+`$(pwd)` expression with an absolute host path, such as `C:\TwitchMiner\config`.
 
-The later [Docker reference](docs/docker.md#docker) covers multiple accounts, Portainer, time
-zones, and graceful shutdown behavior in more detail.
+If you are logged in as root on the host, `--user` would run the miner as root.
+Leave that line out and run `chown -R 1000:1000 analytics cookies logs config`
+instead. See [User and file permissions](docs/docker.md#user-and-file-permissions).
+
+The later [Docker reference](docs/docker.md#docker) covers file permissions, multiple accounts,
+Portainer, time zones, and graceful shutdown behavior in more detail.
 
 #### Windows quick start
 

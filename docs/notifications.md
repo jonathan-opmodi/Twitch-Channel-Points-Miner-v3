@@ -387,7 +387,9 @@ Email(
 ```
 
 `use_ssl` and `starttls` cannot both be enabled. Use `use_ssl=True,
-starttls=False` for implicit TLS, commonly on port 465. For scheduled summaries,
+starttls=False` for implicit TLS, commonly on port 465. Both verify the server's
+certificate, so a self-signed one is refused unless the system trusts it (set
+`SSL_CERT_FILE` to a CA bundle that includes it). For scheduled summaries,
 subscribe to `DAILY_REPORT` and set `daily_report=True`. Report progress is saved
 per account under `logs/.state/`, including Drop progress and the points of
 channels added or removed during the day, so restarting the miner doesn't drop

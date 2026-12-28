@@ -154,6 +154,16 @@ proxy further with a firewall, VPN, or IP allowlist where possible. nginx and
 certificate provisioning must be configured for your operating system and
 domain; the example only shows the relevant proxy boundary.
 
+An address that tries 10 different wrong logins within 5 minutes gets HTTP 429
+until the oldest of them is 5 minutes old. Behind a reverse proxy all visitors
+share the proxy's address, so rate-limit logins in the proxy as well if it is
+reachable from the internet. A blank `password` counts as no password.
+
+Browsers refuse to show the dashboard in a frame on another site, which stops a
+hostile page from steering clicks onto it. To embed it in a home dashboard you
+trust, replace the `X-Frame-Options` and `Content-Security-Policy` response
+headers in your reverse proxy.
+
 ## Enabling analytics storage
 
 Disabling analytics reduces memory and disk use because the miner does not create

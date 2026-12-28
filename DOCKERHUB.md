@@ -6,7 +6,14 @@ Drops and Moments, and participate in predictions. The image supports
 
 ## Quick start
 
-Create a `config` directory and copy
+Create the directories the container mounts, so that they belong to you and not
+to root:
+
+```sh
+mkdir -p analytics cookies logs config
+```
+
+Copy
 [`config.example.py`](https://github.com/zarmstrong/Twitch-Channel-Points-Miner-v3/blob/master/config.example.py)
 to `config/config.py`. Customize the configuration before starting the image.
 
@@ -14,6 +21,7 @@ to `config/config.py`. Customize the configuration before starting the image.
 services:
   miner:
     image: zacharmstrong/twitch-channel-points-miner:latest
+    user: "1000:1000"
     stdin_open: true
     tty: true
     environment:
@@ -27,6 +35,11 @@ services:
     ports:
       - "54455:54455"
 ```
+
+The miner doesn't run as root. It uses user and group `1000` unless `user` says
+otherwise; set it to the output of `id -u` and `id -g` on the host, so that it
+can write to the mounted directories. See
+[User and file permissions](https://github.com/zarmstrong/Twitch-Channel-Points-Miner-v3/blob/master/docs/docker.md#user-and-file-permissions).
 
 On first authentication, run the container interactively so you can complete
 the Twitch login. The mounted directories preserve configuration, cookies,

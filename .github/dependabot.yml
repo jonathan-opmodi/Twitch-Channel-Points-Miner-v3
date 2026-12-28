@@ -1,7 +1,8 @@
 version: 2
 updates:
   # Workflow actions: weekly version updates, titled "ci(deps): ..." so
-  # Release Please keeps them out of the changelog.
+  # Release Please keeps them out of the changelog. Actions are pinned to commit
+  # SHAs; Dependabot updates the SHA and the version comment after it.
   # "/" covers .github/workflows; the second entry covers the local actions.
   - package-ecosystem: "github-actions"
     directories:

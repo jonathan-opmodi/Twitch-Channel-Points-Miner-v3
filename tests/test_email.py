@@ -153,7 +153,8 @@ def test_email_reports_tls_negotiation_failure():
 
     assert result == (
         False,
-        "SMTP TLS negotiation failed. Check the SSL and STARTTLS settings.",
+        "SMTP TLS negotiation failed. Check the SSL and STARTTLS settings "
+        "and the server's certificate.",
     )
 
 
@@ -224,3 +225,25 @@ def test_logger_email_skip_flag_must_be_truthy():
         handler._dispatch("email", skipped, "msg")
 
     send.assert_called_once_with(notifier, included, "msg")
+
+
+def test_implicit_tls_verifies_the_server_certificate():
+    notifier = Email(
+        "mail.example.com",
+        465,
+        "miner@example.com",
+        "one@example.com",
+        [Events.DAILY_REPORT],
+        username="user",
+        password="secret",
+        use_ssl=True,
+        starttls=False,
+    )
+
+    with patch("TwitchChannelPointsMiner.classes.Email.smtplib.SMTP_SSL") as client:
+        client.return_value.__enter__.return_value.send_message.return_value = {}
+        assert notifier.send("Report", Events.DAILY_REPORT) == (True, None)
+
+    context = client.call_args.kwargs["context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True

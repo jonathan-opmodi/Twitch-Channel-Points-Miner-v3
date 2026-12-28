@@ -1,4 +1,5 @@
 import argparse
+import os
 import plistlib
 import shlex
 import sys
@@ -339,3 +340,24 @@ def test_main_reexecutes_the_supervisor_after_a_reload_request(monkeypatch):
 
     # The lock is released first, so the new process can take it.
     assert restarted == [True]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX permissions")
+def test_write_json_is_private_before_it_holds_credentials(tmp_path, monkeypatch):
+    path = tmp_path / "alerts.json"
+    leftover = tmp_path / "alerts.json.tmp"
+    leftover.write_text("", encoding="utf-8")
+    leftover.chmod(0o644)
+    modes = []
+    replace = os.replace
+
+    def recording_replace(source, target):
+        modes.append(os.stat(source).st_mode & 0o777)
+        replace(source, target)
+
+    monkeypatch.setattr(miner_common.os, "replace", recording_replace)
+
+    miner_common.write_json(path, {"appriseUrls": ["ntfy://topic"]})
+
+    assert modes == [0o600]
+    assert miner_common.read_json(path) == {"appriseUrls": ["ntfy://topic"]}

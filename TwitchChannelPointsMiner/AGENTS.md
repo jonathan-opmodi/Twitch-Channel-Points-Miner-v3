@@ -38,11 +38,12 @@ The miner runs many threads against the same objects: the main loop in `TwitchCh
 - `require_authentication()` guards every route except an allowlist of static asset extensions and `/miner-instance`, which returns only the process's instance ID (already in the `X-Miner-Instance` header of every response) for the restart probe. Page templates in the same folder still go through it. The Host check against DNS rebinding runs before both exemptions.
 - The Config tab needs a configured analytics password. Without one, `/config` routes are refused.
 - The Windows desktop app passes a per-process token in `TCPM_SHELL_ANALYTICS_TOKEN` (`SHELL_BYPASS_TOKEN_ENV_VAR`). The server exchanges it for a cookie so the embedded window skips the Basic Auth prompt. Compare secrets with `_secret_matches()` in the same file. It runs `secrets.compare_digest` on UTF-8 bytes; calling `compare_digest` on `str` values raises `TypeError` for non-ASCII text and turns a login into an HTTP 500.
+- `LoginThrottle` answers 429 to an address that tried too many different wrong logins. It runs before the login is compared, so a right guess can't be told from a wrong one while the address waits.
 - Any new route that reads account data or changes the config must stay behind these checks.
 
 ## Secrets
 
-- Never log tokens, passwords, cookie contents, webhook URLs or full request URLs. Notifier failures go through `format_request_failure()` in `classes/NotificationError.py`, which describes the failure without the URL.
+- Never log tokens, passwords, cookie contents, webhook URLs or full request URLs. Notifier failures go through `format_request_failure()` in `classes/NotificationError.py`, which describes the failure without the URL. urllib3 logs every request line at DEBUG; `SensitiveUrlFilter` in `logger.py` redacts the path for any host not in `_READABLE_REQUEST_HOSTS`. Add a host there only when its paths hold no secret that `PATTERNS` misses.
 - Login sessions are saved as JSON in `cookies/<username>.pkl` (`<username>-android.pkl` for the Android login). The `.pkl` name is historical: older pickled files are read with a restricted unpickler only to migrate them to JSON. Treat those files as credentials.
 - Examples and docs use placeholders only.
 

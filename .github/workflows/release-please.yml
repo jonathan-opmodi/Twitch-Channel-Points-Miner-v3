@@ -6,9 +6,10 @@ on:
       - master
   workflow_dispatch:
 
+# Jobs that write ask for it themselves, so the Windows build, which runs
+# third-party build tools, only gets a read token.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 # Runs read and then rewrite the release body (the PR-link step here, the
 # Docker notes step in deploy-docker.yml), so two runs at once can drop each
@@ -28,6 +29,9 @@ jobs:
     # read that branch's manifest while Release Please reads master.
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release_retry_2.outputs.release_created || steps.release_retry_1.outputs.release_created || steps.release.outputs.release_created }}
       tag_name: ${{ steps.release_retry_2.outputs.tag_name || steps.release_retry_1.outputs.tag_name || steps.release.outputs.tag_name }}
@@ -36,7 +40,7 @@ jobs:
       - name: Run Release Please
         id: release
         continue-on-error: true
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           target-branch: master
 
@@ -49,7 +53,7 @@ jobs:
         if: steps.release.outcome == 'failure'
         id: release_retry_1
         continue-on-error: true
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           target-branch: master
 
@@ -61,7 +65,7 @@ jobs:
       - name: Run final Release Please attempt
         if: steps.release.outcome == 'failure' && steps.release_retry_1.outcome == 'failure'
         id: release_retry_2
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           target-branch: master
 
@@ -84,13 +88,13 @@ jobs:
       publish_windows: ${{ steps.resolve.outputs.publish_windows }}
     steps:
       - name: Checkout release automation
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Find the release to publish
         id: resolve
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_CREATED: ${{ needs.release_please.outputs.release_created }}
           RELEASE_TAG: ${{ needs.release_please.outputs.tag_name }}
@@ -120,7 +124,7 @@ jobs:
       - name: Link PR references in release notes
         # Cosmetic; never block the release, Docker, or Windows jobs.
         continue-on-error: true
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag_name }}
         with:
@@ -145,15 +149,16 @@ jobs:
       issues: write
     steps:
       - name: Checkout released automation
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve_release.outputs.tag_name }}
+          persist-credentials: false
 
       # Never retried: this runs the released tag's script, and a tag made
       # before its writes opted out of retries would repeat them unchecked
       # (see .github/AGENTS.md). A re-run of the job is safe instead.
       - name: Close issues included in the release
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_TAG: ${{ needs.resolve_release.outputs.tag_name }}
         with:
@@ -175,7 +180,9 @@ jobs:
     uses: ./.github/workflows/deploy-docker.yml
     with:
       ref: ${{ needs.resolve_release.outputs.tag_name }}
-    secrets: inherit
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
 
   build_windows_exe:
     name: Build Windows executable (${{ matrix.flavor }})
@@ -188,15 +195,16 @@ jobs:
         flavor: [standard, portable]
     steps:
       - name: Checkout released source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve_release.outputs.tag_name }}
+          persist-credentials: false
 
       # A release tagged before the build action existed doesn't contain
       # it, and this job also rebuilds such a release when its files are
       # missing. Take the action from this workflow's commit instead.
       - name: Checkout build action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: automation
@@ -212,7 +220,7 @@ jobs:
           flavor: ${{ matrix.flavor }}
 
       - name: Upload built executable
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-exe-${{ matrix.flavor }}
           path: dist/TwitchChannelPointsMiner*.exe
@@ -227,18 +235,19 @@ jobs:
       contents: write
     steps:
       - name: Checkout released source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve_release.outputs.tag_name }}
+          persist-credentials: false
 
       - name: Download standard executable
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-exe-standard
           path: dist
 
       - name: Download portable executable
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-exe-portable
           path: dist

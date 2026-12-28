@@ -2181,3 +2181,135 @@ def test_analytics_delete_keeps_the_file_when_history_cannot_load(
     response = server_module.delete_streamer_analytics("alice")
     assert response.status_code == 204
     assert not (tmp_path / "alice.json").exists()
+
+
+def _login(client, password, address="192.0.2.1", username="user"):
+    return client.get(
+        "/streamers",
+        auth=(username, password),
+        environ_overrides={"REMOTE_ADDR": address},
+    )
+
+
+def _login_client(monkeypatch, tmp_path):
+    from TwitchChannelPointsMiner.classes import AnalyticsServer as analytics_module
+
+    monkeypatch.setattr(Settings, "analytics_path", str(tmp_path), raising=False)
+    analytics_module.response_cache.clear()
+    now = [1000.0]
+    monkeypatch.setattr(analytics_module.time, "monotonic", lambda: now[0])
+    server = AnalyticsServer(host="0.0.0.0", username="user", password="secret")
+    return server.app.test_client(), now, analytics_module
+
+
+def test_password_guessing_is_throttled_until_the_window_passes(monkeypatch, tmp_path):
+    client, now, module = _login_client(monkeypatch, tmp_path)
+
+    for guess in range(module.MAX_FAILED_LOGINS):
+        assert _login(client, f"guess-{guess}").status_code == 401
+
+    # The right password must look like any other guess meanwhile.
+    blocked = _login(client, "secret")
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"] == str(module.FAILED_LOGIN_WINDOW_SECONDS)
+    assert _login(client, "secret", address="192.0.2.2").status_code == 200
+
+    now[0] += module.FAILED_LOGIN_WINDOW_SECONDS
+    assert _login(client, "secret").status_code == 200
+
+
+def test_repeating_one_stale_password_does_not_lock_the_user_out(monkeypatch, tmp_path):
+    client, _now, module = _login_client(monkeypatch, tmp_path)
+
+    for _ in range(module.MAX_FAILED_LOGINS * 5):
+        assert _login(client, "old-password").status_code == 401
+
+    assert _login(client, "secret").status_code == 200
+
+
+def test_login_throttle_groups_an_ipv6_network_and_stays_bounded(monkeypatch, tmp_path):
+    client, _now, module = _login_client(monkeypatch, tmp_path)
+
+    for guess in range(module.MAX_FAILED_LOGINS):
+        _login(client, f"guess-{guess}", address=f"2001:db8::{guess + 1:x}")
+    assert _login(client, "secret", address="2001:db8::ffff").status_code == 429
+    assert _login(client, "secret", address="2001:db8:0:1::1").status_code == 200
+
+    monkeypatch.setattr(module, "MAX_TRACKED_LOGIN_ADDRESSES", 3)
+    throttle = module.LoginThrottle()
+    for last in range(10):
+        throttle.failed(f"192.0.2.{last}", "user", "wrong")
+    assert len(throttle._failures) == 3
+
+
+def test_blank_password_keeps_the_rebinding_guard_and_config_closed(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(Settings, "analytics_path", str(tmp_path), raising=False)
+    client = AnalyticsServer(password="").app.test_client()
+
+    rebound = client.get(
+        "/streamers", auth=("", ""), headers={"Host": "attacker.example"}
+    )
+    config = client.get("/config", auth=("", ""), headers={"Host": "localhost"})
+
+    assert rebound.status_code == 403
+    assert config.status_code == 403
+
+
+def test_security_headers_refuse_framing_by_other_sites(monkeypatch):
+    monkeypatch.setenv(SHELL_BYPASS_TOKEN_ENV_VAR, "shell-secret")
+    client = AnalyticsServer(username="user", password="secret").app.test_client()
+
+    for url in ("/miner-instance", "/streamers", "/streamers?shell_token=wrong"):
+        response = client.get(url)
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["Referrer-Policy"] == "same-origin"
+        assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
+        assert response.headers["Content-Security-Policy"] == "frame-ancestors 'self'"
+
+
+def test_windows_shell_can_still_frame_the_dashboard(monkeypatch):
+    monkeypatch.setenv(SHELL_BYPASS_TOKEN_ENV_VAR, "shell-secret")
+    client = AnalyticsServer(username="user", password="secret").app.test_client()
+
+    response = client.get("/miner-instance?shell_token=shell-secret")
+
+    assert "X-Frame-Options" not in response.headers
+    assert "Content-Security-Policy" not in response.headers
+
+
+@pytest.mark.parametrize("url", ["/json/example", "/json_all"])
+@pytest.mark.parametrize("query", ["startDate=nope", "endDate=2026-13-01"])
+def test_invalid_date_is_a_client_error(monkeypatch, tmp_path, url, query):
+    monkeypatch.setattr(Settings, "analytics_path", str(tmp_path), raising=False)
+    client = AnalyticsServer(password=None).app.test_client()
+
+    response = client.get(f"{url}?{query}")
+
+    assert response.status_code == 400
+    assert "must be a date" in response.get_json()["error"]
+
+
+@pytest.mark.parametrize("payload", [["key"], {"key": ["dark-mode"], "value": "x"}])
+def test_dashboard_prefs_rejects_malformed_payloads(payload):
+    client = AnalyticsServer(password=None).app.test_client()
+
+    assert client.post("/dashboard_prefs", json=payload).status_code == 400
+
+
+def test_run_limits_the_request_body_size(monkeypatch):
+    import waitress.server
+
+    from TwitchChannelPointsMiner.classes import AnalyticsServer as analytics_module
+
+    options = {}
+
+    def fake_create(*_args, **kwargs):
+        options.update(kwargs)
+        return SimpleNamespace(run=lambda: None)
+
+    monkeypatch.setattr(waitress.server, "create_server", fake_create)
+    AnalyticsServer(password=None).run()
+
+    assert options["max_request_body_size"] == analytics_module.MAX_REQUEST_BODY_BYTES
