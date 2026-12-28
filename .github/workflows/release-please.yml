@@ -6,9 +6,10 @@ on:
       - master
   workflow_dispatch:
 
+# Jobs that write ask for it themselves, so the Windows build, which runs
+# third-party build tools, only gets a read token.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 # Runs read and then rewrite the release body (the PR-link step here, the
 # Docker notes step in deploy-docker.yml), so two runs at once can drop each
@@ -28,6 +29,9 @@ jobs:
     # read that branch's manifest while Release Please reads master.
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release_retry_2.outputs.release_created || steps.release_retry_1.outputs.release_created || steps.release.outputs.release_created }}
       tag_name: ${{ steps.release_retry_2.outputs.tag_name || steps.release_retry_1.outputs.tag_name || steps.release.outputs.tag_name }}
@@ -148,6 +152,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve_release.outputs.tag_name }}
+          persist-credentials: false
 
       # Never retried: this runs the released tag's script, and a tag made
       # before its writes opted out of retries would repeat them unchecked
@@ -175,7 +180,9 @@ jobs:
     uses: ./.github/workflows/deploy-docker.yml
     with:
       ref: ${{ needs.resolve_release.outputs.tag_name }}
-    secrets: inherit
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
 
   build_windows_exe:
     name: Build Windows executable (${{ matrix.flavor }})
@@ -191,6 +198,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve_release.outputs.tag_name }}
+          persist-credentials: false
 
       # A release tagged before the build action existed doesn't contain
       # it, and this job also rebuilds such a release when its files are
@@ -230,6 +238,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve_release.outputs.tag_name }}
+          persist-credentials: false
 
       - name: Download standard executable
         uses: actions/download-artifact@v8

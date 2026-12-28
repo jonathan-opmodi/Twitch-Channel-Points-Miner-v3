@@ -1,0 +1,11 @@
+# Only what the Dockerfile copies is sent to the builder. That keeps config/,
+# cookies/, logs/ and analytics/ (credentials and account data) out of the build
+# context of a checkout the miner also runs from. Add new Dockerfile sources here.
+*
+!requirements.txt
+!requirements-optional.txt
+!config.example.py
+!TwitchChannelPointsMiner
+!assets
+**/__pycache__
+**/*.pyc

@@ -80,6 +80,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -118,6 +120,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -151,6 +155,8 @@ jobs:
       - name: Checkout source
         if: needs.changes.outputs.code != 'false'
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         if: needs.changes.outputs.code != 'false'
@@ -222,6 +228,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       # The source above is the PR's head, which may predate the build
       # action or carry an older copy of it. Take the action from the commit
@@ -270,6 +277,8 @@ jobs:
 
       - name: Checkout source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Download standard executable
         uses: actions/download-artifact@v8
