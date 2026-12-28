@@ -61,8 +61,19 @@ class Email(object):
         email.set_content(message)
 
         try:
-            smtp_class = smtplib.SMTP_SSL if self.use_ssl else smtplib.SMTP
-            with smtp_class(self.host, self.port, timeout=self.timeout) as smtp:
+            connection: smtplib.SMTP
+            if self.use_ssl:
+                # Without a context, smtplib doesn't verify the certificate,
+                # so anyone on the path could read the password.
+                connection = smtplib.SMTP_SSL(
+                    self.host,
+                    self.port,
+                    timeout=self.timeout,
+                    context=ssl.create_default_context(),
+                )
+            else:
+                connection = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
+            with connection as smtp:
                 if self.starttls:
                     smtp.starttls(context=ssl.create_default_context())
                 if self.username:
@@ -93,7 +104,8 @@ class Email(object):
         except ssl.SSLError:
             return SendResult(
                 False,
-                "SMTP TLS negotiation failed. Check the SSL and STARTTLS settings.",
+                "SMTP TLS negotiation failed. Check the SSL and STARTTLS settings "
+                "and the server's certificate.",
             )
         except smtplib.SMTPRecipientsRefused:
             return SendResult(
